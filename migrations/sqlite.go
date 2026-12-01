@@ -17,7 +17,7 @@ const sqliteMigrationTable = `
 -- The migrations table stores the migrations applied to arrive at the current schema
 -- of the database. The application checks this table for the version the db is at and
 -- applies any later migrations as needed.
-CREATE TABLE IF NOT EXISTS migrations (
+CREATE TABLE IF NOT EXISTS %s (
     id      INTEGER PRIMARY KEY,
     name    TEXT NOT NULL,
     version TEXT NOT NULL,
@@ -26,8 +26,8 @@ CREATE TABLE IF NOT EXISTS migrations (
 `
 
 const (
-	sq3LastAppliedSQL     = `SELECT id FROM migrations ORDER BY id DESC LIMIT 1;`
-	sq3InsertMigrationSQL = `INSERT INTO migrations (id, name, version) VALUES (:id, :name, :version);`
+	sq3LastAppliedSQL     = `SELECT id FROM %s ORDER BY id DESC LIMIT 1;`
+	sq3InsertMigrationSQL = `INSERT INTO %s (id, name, version) VALUES (:id, :name, :version);`
 )
 
 // Applies any unapplied migrations to the SQLite database and should be run when
@@ -35,8 +35,13 @@ const (
 // exists and if not, it creates the table. Because SQLite is a single file database
 // a write lock is used to ensure that only one goroutine can apply migrations.
 func (m Migrations) ApplySQLite(ctx context.Context, db conn.Beginner, version string) (err error) {
+	tableName, err := migrationTableSQLName(db)
+	if err != nil {
+		return err
+	}
+
 	// Create the migrations table if it does not exist.
-	if _, err = db.SQLDB().ExecContext(ctx, sqliteMigrationTable); err != nil {
+	if _, err = db.SQLDB().ExecContext(ctx, fmt.Sprintf(sqliteMigrationTable, tableName)); err != nil {
 		return fmt.Errorf("could not create migrations table: %w", err)
 	}
 
@@ -49,7 +54,7 @@ func (m Migrations) ApplySQLite(ctx context.Context, db conn.Beginner, version s
 
 	// Get the last applied migration.
 	var lastApplied int
-	if lastApplied, err = sq3LastApplied(tx); err != nil {
+	if lastApplied, err = sq3LastApplied(tx, tableName); err != nil {
 		return err
 	}
 
@@ -71,7 +76,7 @@ func (m Migrations) ApplySQLite(ctx context.Context, db conn.Beginner, version s
 				sql.Named("version", version),
 			}
 
-			if _, err = tx.Exec(sq3InsertMigrationSQL, params...); err != nil {
+			if _, err = tx.Exec(fmt.Sprintf(sq3InsertMigrationSQL, tableName), params...); err != nil {
 				return fmt.Errorf("could not insert migration record for %d: %w", migration.ID, err)
 			}
 		}
@@ -81,8 +86,8 @@ func (m Migrations) ApplySQLite(ctx context.Context, db conn.Beginner, version s
 	return tx.Commit()
 }
 
-func sq3LastApplied(tx *sql.Tx) (lastApplied int, err error) {
-	if row := tx.QueryRow(sq3LastAppliedSQL); row != nil {
+func sq3LastApplied(tx *sql.Tx, tableName string) (lastApplied int, err error) {
+	if row := tx.QueryRow(fmt.Sprintf(sq3LastAppliedSQL, tableName)); row != nil {
 		if err = row.Scan(&lastApplied); err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
 				return 0, nil

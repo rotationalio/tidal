@@ -5,11 +5,13 @@ import (
 	"embed"
 	"testing"
 
+	"go.rtnl.ai/tidal/conn"
 	"go.rtnl.ai/tidal/suite"
 
 	. "go.rtnl.ai/tidal/migrations"
 )
 
+// Exercises migration behavior against PostgreSQL.
 type PostgresTestSuite struct {
 	suite.PostgresSuite
 }
@@ -17,12 +19,14 @@ type PostgresTestSuite struct {
 //go:embed testdata/postgres
 var postgresFS embed.FS
 
+// Starts the PostgreSQL migration test suite.
 func TestPostgres(t *testing.T) {
 	s := &PostgresTestSuite{}
 	s.Teardown = suite.TeardownDropAndMigrate
 	suite.Run(t, s)
 }
 
+// Applies embedded migrations and checks the final PostgreSQL history record.
 func (s *PostgresTestSuite) TestMigrations() {
 	require := s.Require()
 	migrations, err := Load(postgresFS)
@@ -41,6 +45,33 @@ func (s *PostgresTestSuite) TestMigrations() {
 	require.NotNil(last.Applied)
 }
 
+// Confirms separate PostgreSQL history tables track overlapping IDs independently.
+func (s *PostgresTestSuite) TestCustomMigrationTables() {
+	require := s.Require()
+	ctx := context.Background()
+	migrations, err := Load(postgresFS)
+	require.NoError(err)
+
+	componentDB := conn.Wrap(s.DB.SQLDB(), s.DB.DSN(), conn.WithMigrationTable("public.component_migrations"))
+	otherDB := conn.Wrap(s.DB.SQLDB(), s.DB.DSN(), conn.WithMigrationTable("public.other_migrations"))
+
+	err = migrations.ApplyPostgres(ctx, componentDB, "component-v1")
+	require.NoError(err)
+	err = migrations[:1].ApplyPostgres(ctx, otherDB, "other-v1")
+	require.NoError(err)
+
+	componentLast, err := LastApplied(ctx, componentDB)
+	require.NoError(err)
+	require.Equal(3, componentLast.ID)
+	require.Equal("component-v1", componentLast.Version)
+
+	otherLast, err := LastApplied(ctx, otherDB)
+	require.NoError(err)
+	require.Equal(1, otherLast.ID)
+	require.Equal("other-v1", otherLast.Version)
+}
+
+// Checks PostgreSQL migrations can be applied incrementally in ID order.
 func (s *PostgresTestSuite) TestApplyOrdered() {
 	require := s.Require()
 	migrations, err := Load(postgresFS)

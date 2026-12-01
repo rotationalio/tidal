@@ -60,16 +60,34 @@ import (
 // Connection
 
 type (
+	// DB is a database connection that knows its provider and returns [Tx] transactions
+	// with automatic :name placeholder rewriting. Use [Open] to connect to a
+	// database, or [Wrap] to wrap an existing sql.DB.
 	DB = conn.DB
+
+	// Tx is a database transaction that accepts canonical :name SQL and named arguments.
 	Tx = conn.Tx
+
+	// Applies optional configuration when creating a [DB] with [Open] or [Wrap].
+	OpenOption = conn.OpenOption
 )
 
+// The history table used when no table-name option is provided.
+const DefaultMigrationTableName = conn.DefaultMigrationTableName
+
 var (
-	// Open opens a database connection for the provided DSN.
+	// Open connects to the database described by uri.
+	//
+	// NOTE: after successfully opening a connection this method pings the database
+	// to check liveness and connectivity. The database must be ready before calling
+	// Open.
 	Open = conn.Open
 
-	// Wrap wraps an existing database connection.
+	// Wraps an existing sql.DB with the provider from uri.
 	Wrap = conn.Wrap
+
+	// Selects the table used by Tidal migrations. A schema-qualified name is supported.
+	WithMigrationTable = conn.WithMigrationTable
 )
 
 // Model
@@ -201,21 +219,22 @@ func New[M Model](table string) *CRUD[M] {
 // Errors
 
 var (
-	ErrNotFound               = errors.ErrNotFound
-	ErrNotNull                = errors.ErrNotNull
-	ErrReadOnly               = errors.ErrReadOnly
-	ErrAlreadyExists          = errors.ErrAlreadyExists
-	ErrConstraint             = errors.ErrConstraint
-	ErrMissingReference       = errors.ErrMissingReference
-	ErrDeleteRestricted       = errors.ErrDeleteRestricted
-	ErrConnectionOptions      = errors.ErrConnectionOptions
-	ErrConnect                = errors.ErrConnect
-	ErrPing                   = errors.ErrPing
-	ErrUnsupportedPlaceholder = errors.ErrUnsupportedPlaceholder
-	ErrMissingID              = errors.ErrMissingID
-	ErrInvalidIdentifier      = errors.ErrInvalidIdentifier
-	ErrMissingAssociation     = errors.ErrMissingAssociation
-	ErrNoIdentifiers          = errors.ErrNoIdentifiers
+	ErrAlreadyExists             = errors.ErrAlreadyExists
+	ErrConnect                   = errors.ErrConnect
+	ErrConnectionOptions         = errors.ErrConnectionOptions
+	ErrConstraint                = errors.ErrConstraint
+	ErrDeleteRestricted          = errors.ErrDeleteRestricted
+	ErrInvalidIdentifier         = errors.ErrInvalidIdentifier
+	ErrInvalidMigrationTableName = conn.ErrInvalidMigrationTableName
+	ErrMissingAssociation        = errors.ErrMissingAssociation
+	ErrMissingID                 = errors.ErrMissingID
+	ErrMissingReference          = errors.ErrMissingReference
+	ErrNoIdentifiers             = errors.ErrNoIdentifiers
+	ErrNotFound                  = errors.ErrNotFound
+	ErrNotNull                   = errors.ErrNotNull
+	ErrPing                      = errors.ErrPing
+	ErrReadOnly                  = errors.ErrReadOnly
+	ErrUnsupportedPlaceholder    = errors.ErrUnsupportedPlaceholder
 )
 
 type (

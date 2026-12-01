@@ -32,7 +32,8 @@ func (db *DB) SQLDB() *sql.DB {
 // database, or [Wrap] to wrap an existing [sql.DB].
 type DB struct {
 	*sql.DB
-	dsn *dsn.DSN
+	dsn                *dsn.DSN
+	migrationTableName string
 }
 
 // Open connects to the database described by uri.
@@ -40,7 +41,12 @@ type DB struct {
 // NOTE: after successfully opening a connection this method pings the database
 // to check liveness and connectivity. The database must be ready before calling
 // Open.
-func Open(ctx context.Context, uri *dsn.DSN) (*DB, error) {
+func Open(ctx context.Context, uri *dsn.DSN, options ...OpenOption) (*DB, error) {
+	db := newDB(nil, uri, options...)
+	if _, err := QuoteMigrationTableName(db.migrationTableName); err != nil {
+		return nil, err
+	}
+
 	var (
 		sqlDB *sql.DB
 		err   error
@@ -63,15 +69,28 @@ func Open(ctx context.Context, uri *dsn.DSN) (*DB, error) {
 		return nil, errors.Join(errors.ErrPing, err)
 	}
 
-	return Wrap(sqlDB, uri), nil
+	db.DB = sqlDB
+	return db, nil
 }
 
 // Wraps an existing [sql.DB] with the provider from uri.
-func Wrap(sqlDB *sql.DB, uri *dsn.DSN) *DB {
-	return &DB{
-		DB:  sqlDB,
-		dsn: uri.Clone(),
+func Wrap(sqlDB *sql.DB, uri *dsn.DSN, options ...OpenOption) *DB {
+	return newDB(sqlDB, uri, options...)
+}
+
+// Build a DB wrapper and apply its connection options.
+func newDB(sqlDB *sql.DB, uri *dsn.DSN, options ...OpenOption) *DB {
+	db := &DB{
+		DB:                 sqlDB,
+		dsn:                uri.Clone(),
+		migrationTableName: DefaultMigrationTableName,
 	}
+	for _, option := range options {
+		if option != nil {
+			option(db)
+		}
+	}
+	return db
 }
 
 // Provider returns the DSN provider (for example dsn.Postgres or dsn.SQLite3).
@@ -82,6 +101,11 @@ func (db *DB) Provider() string {
 // DSN returns a copy of the connection DSN.
 func (db *DB) DSN() *dsn.DSN {
 	return db.dsn.Clone()
+}
+
+// Returns the migration history table configured for this connection.
+func (db *DB) MigrationTableName() string {
+	return db.migrationTableName
 }
 
 // BeginTx starts a transaction with automatic placeholder binding for this DB's provider.

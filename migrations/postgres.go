@@ -17,7 +17,7 @@ const pgMigrationTable = `
 -- The migrations table stores the migrations applied to arrive at the current schema
 -- of the database. The application checks this table for the version the db is at and
 -- applies any later migrations as needed.
-CREATE TABLE IF NOT EXISTS migrations (
+CREATE TABLE IF NOT EXISTS %s (
     id      INTEGER PRIMARY KEY,
     name    VARCHAR(255) NOT NULL,
     version VARCHAR(32) NOT NULL,
@@ -26,8 +26,8 @@ CREATE TABLE IF NOT EXISTS migrations (
 `
 
 const (
-	pgLastAppliedSQL        = `SELECT id FROM migrations ORDER BY id DESC LIMIT 1;`
-	pgInsertMigrationSQL    = `INSERT INTO migrations (id, name, version) VALUES ($1, $2, $3);`
+	pgLastAppliedSQL        = `SELECT id FROM %s ORDER BY id DESC LIMIT 1;`
+	pgInsertMigrationSQL    = `INSERT INTO %s (id, name, version) VALUES ($1, $2, $3);`
 	acquireMigrationLockSQL = `SELECT pg_advisory_lock($1);`
 	releaseMigrationLockSQL = `SELECT pg_advisory_unlock($1);`
 
@@ -40,6 +40,11 @@ const (
 // exists and if not, it creates the table. A PostgreSQL advisory lock is used to ensure
 // that only one instance of the application can apply migrations at a time.
 func (m Migrations) ApplyPostgres(ctx context.Context, db conn.Beginner, version string) (err error) {
+	tableName, err := migrationTableSQLName(db)
+	if err != nil {
+		return err
+	}
+
 	// Acquire a single connection so that we can acquire the advisory lock.
 	var c *sql.Conn
 	if c, err = db.SQLDB().Conn(ctx); err != nil {
@@ -60,7 +65,7 @@ func (m Migrations) ApplyPostgres(ctx context.Context, db conn.Beginner, version
 	}()
 
 	// Create the migrations table if it does not exist.
-	if _, err = c.ExecContext(ctx, pgMigrationTable); err != nil {
+	if _, err = c.ExecContext(ctx, fmt.Sprintf(pgMigrationTable, tableName)); err != nil {
 		return fmt.Errorf("could not create migrations table: %w", err)
 	}
 
@@ -73,7 +78,7 @@ func (m Migrations) ApplyPostgres(ctx context.Context, db conn.Beginner, version
 
 	// Get the last applied migration.
 	var lastApplied int
-	if lastApplied, err = pgLastApplied(tx); err != nil {
+	if lastApplied, err = pgLastApplied(tx, tableName); err != nil {
 		return err
 	}
 
@@ -89,7 +94,7 @@ func (m Migrations) ApplyPostgres(ctx context.Context, db conn.Beginner, version
 				return fmt.Errorf("could not apply migration %d: %w", migration.ID, err)
 			}
 
-			if _, err = tx.Exec(pgInsertMigrationSQL, migration.ID, migration.Name, version); err != nil {
+			if _, err = tx.Exec(fmt.Sprintf(pgInsertMigrationSQL, tableName), migration.ID, migration.Name, version); err != nil {
 				return fmt.Errorf("could not insert migration record for %d: %w", migration.ID, err)
 			}
 		}
@@ -99,8 +104,8 @@ func (m Migrations) ApplyPostgres(ctx context.Context, db conn.Beginner, version
 	return tx.Commit()
 }
 
-func pgLastApplied(tx *sql.Tx) (lastApplied int, err error) {
-	if row := tx.QueryRow(pgLastAppliedSQL); row != nil {
+func pgLastApplied(tx *sql.Tx, tableName string) (lastApplied int, err error) {
+	if row := tx.QueryRow(fmt.Sprintf(pgLastAppliedSQL, tableName)); row != nil {
 		if err = row.Scan(&lastApplied); err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
 				return 0, nil

@@ -5,6 +5,8 @@
 // with //go:embed, load with [Load], then call [Migrations.ApplyPostgres],
 // [Migrations.ApplySQLite], or [Migrations.Apply] after connecting. Pass your app
 // version string so each applied migration is recorded with the release that ran it.
+// Migration history defaults to the `migrations` table; use tidal.WithMigrationTable
+// when opening the connection to select a separate history table.
 //
 // Example:
 //
@@ -70,7 +72,7 @@ var (
 	ErrInvalidSequence = errors.New("migration IDs must be monotonically increasing")
 )
 
-// Process migration file names
+// Process migration file names.
 var pathre = regexp.MustCompile(`^(\d+)_(\w+)\.sql$`)
 
 // Load Migrations from the file system. Migrations contain the SQL commands from SQL
@@ -203,12 +205,27 @@ func (m Migrations) Sort() {
 }
 
 const lastAppliedSQL = `
-SELECT id, name, version, applied FROM migrations
+SELECT id, name, version, applied FROM %s
 	ORDER BY id DESC LIMIT 1;
 `
 
-// Retrieve the last applied migration info from the migrations table.
+// Return a validated, quoted SQL identifier for the configured history table.
+func migrationTableSQLName(db conn.Beginner) (string, error) {
+	name := conn.DefaultMigrationTableName
+	if configured, ok := db.(interface{ MigrationTableName() string }); ok {
+		name = configured.MigrationTableName()
+	}
+
+	return conn.QuoteMigrationTableName(name)
+}
+
+// Retrieve the last applied migration info from the configured history table.
 func LastApplied(ctx context.Context, db conn.Beginner) (migration *Migration, err error) {
+	var tableName string
+	if tableName, err = migrationTableSQLName(db); err != nil {
+		return nil, err
+	}
+
 	var tx *sql.Tx
 	if tx, err = db.SQLDB().BeginTx(ctx, &sql.TxOptions{ReadOnly: true}); err != nil {
 		return nil, fmt.Errorf("could not begin transaction: %w", err)
@@ -216,7 +233,7 @@ func LastApplied(ctx context.Context, db conn.Beginner) (migration *Migration, e
 	defer tx.Rollback()
 
 	migration = &Migration{}
-	row := tx.QueryRow(lastAppliedSQL)
+	row := tx.QueryRow(fmt.Sprintf(lastAppliedSQL, tableName))
 
 	if err = row.Scan(&migration.ID, &migration.Name, &migration.Version, &migration.Applied); err != nil {
 		return nil, fmt.Errorf("could not retrieve last applied migration: %w", err)

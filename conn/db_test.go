@@ -19,3 +19,43 @@ func TestOpenUnsupportedProvider(t *testing.T) {
 	require.ErrorAs(t, err, &unsupported)
 	require.Equal(t, "mysql", string(unsupported))
 }
+
+// Checks that opening a connection applies default, custom, and invalid table options.
+func TestOpenMigrationTable(t *testing.T) {
+	tests := []struct {
+		name     string
+		option   conn.OpenOption
+		wantName string
+		wantErr  error
+	}{
+		{
+			name:     "default",
+			wantName: conn.DefaultMigrationTableName,
+		},
+		{
+			name:     "custom",
+			option:   conn.WithMigrationTable("billing_migrations"),
+			wantName: "billing_migrations",
+		},
+		{
+			name:    "invalid",
+			option:  conn.WithMigrationTable("main.migrations; DROP TABLE users"),
+			wantErr: conn.ErrInvalidMigrationTableName,
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			uri := &dsn.DSN{Provider: dsn.SQLite3, Path: ":memory:"}
+			db, err := conn.Open(context.Background(), uri, test.option)
+			if test.wantErr != nil {
+				require.ErrorIs(t, err, test.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = db.Close() })
+
+			require.Equal(t, test.wantName, db.MigrationTableName())
+		})
+	}
+}
