@@ -28,7 +28,7 @@ jobs:
       - name: Setup Go
         uses: actions/setup-go@v7
         with:
-          go-version: 1.26.4
+          go-version: 1.27.4
 
       - name: Install Staticcheck
         run: go install honnef.co/go/tools/cmd/staticcheck@latest
@@ -70,7 +70,7 @@ jobs:
       - name: Setup Go
         uses: actions/setup-go@v7
         with:
-          go-version: 1.26.4
+          go-version: 1.27.4
           cache-dependency-path: ${{ env.GOPATH }}/src/go.rtnl.ai/tidal/go.mod
 
       - name: Install Dependencies
