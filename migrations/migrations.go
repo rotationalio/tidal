@@ -6,6 +6,9 @@
 // [Migrations.ApplySQLite], or [Migrations.Apply] after connecting. Pass your app
 // version string so each applied migration is recorded with the release that ran it.
 //
+// Migration history defaults to the `default_app` name. Use [tidal.WithAppName] when
+// multiple applications share a database and need separate histories.
+//
 // Example:
 //
 //	package db
@@ -45,6 +48,7 @@ import (
 	"strings"
 	"time"
 
+	"go.rtnl.ai/tidal/bind"
 	"go.rtnl.ai/tidal/conn"
 	"go.rtnl.ai/x/dsn"
 	"go.rtnl.ai/x/typecase"
@@ -204,11 +208,30 @@ func (m Migrations) Sort() {
 
 const lastAppliedSQL = `
 SELECT id, name, version, applied FROM migrations
+	WHERE app_name = :app_name
 	ORDER BY id DESC LIMIT 1;
 `
 
-// Retrieve the last applied migration info from the migrations table.
+// Returns the configured application name, defaulting for [conn.Beginner]
+// implementations that do not have the .AppName() method.
+func migrationAppName(db conn.Beginner) string {
+	if configured, ok := db.(conn.BeginnerAppName); ok {
+		return configured.AppName()
+	}
+	return conn.DefaultAppName
+}
+
+// Retrieves the last applied migration for the configured application.
 func LastApplied(ctx context.Context, db conn.Beginner) (migration *Migration, err error) {
+	bound, err := bind.Rewrite(
+		lastAppliedSQL,
+		[]sql.NamedArg{sql.Named("app_name", migrationAppName(db))},
+		bind.PlaceholderFor(db.Provider()),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("could not bind last applied migration query: %w", err)
+	}
+
 	var tx *sql.Tx
 	if tx, err = db.SQLDB().BeginTx(ctx, &sql.TxOptions{ReadOnly: true}); err != nil {
 		return nil, fmt.Errorf("could not begin transaction: %w", err)
@@ -216,7 +239,7 @@ func LastApplied(ctx context.Context, db conn.Beginner) (migration *Migration, e
 	defer tx.Rollback()
 
 	migration = &Migration{}
-	row := tx.QueryRow(lastAppliedSQL)
+	row := tx.QueryRowContext(ctx, bound.SQL(), bound.Args()...)
 
 	if err = row.Scan(&migration.ID, &migration.Name, &migration.Version, &migration.Applied); err != nil {
 		return nil, fmt.Errorf("could not retrieve last applied migration: %w", err)

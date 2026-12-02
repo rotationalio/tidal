@@ -20,7 +20,15 @@ type Beginner interface {
 	WithReadTx(ctx context.Context, fn func(Tx) error) error
 }
 
-var _ Beginner = (*DB)(nil)
+// Exposes the application name used to scope migration history.
+type BeginnerAppName interface {
+	AppName() string
+}
+
+var (
+	_ Beginner        = (*DB)(nil)
+	_ BeginnerAppName = (*DB)(nil)
+)
 
 // SQLDB returns the underlying [sql.DB] connection pool.
 func (db *DB) SQLDB() *sql.DB {
@@ -32,7 +40,8 @@ func (db *DB) SQLDB() *sql.DB {
 // database, or [Wrap] to wrap an existing [sql.DB].
 type DB struct {
 	*sql.DB
-	dsn *dsn.DSN
+	dsn     *dsn.DSN
+	appName string
 }
 
 // Open connects to the database described by uri.
@@ -40,7 +49,7 @@ type DB struct {
 // NOTE: after successfully opening a connection this method pings the database
 // to check liveness and connectivity. The database must be ready before calling
 // Open.
-func Open(ctx context.Context, uri *dsn.DSN) (*DB, error) {
+func Open(ctx context.Context, uri *dsn.DSN, options ...OpenOption) (*DB, error) {
 	var (
 		sqlDB *sql.DB
 		err   error
@@ -63,15 +72,22 @@ func Open(ctx context.Context, uri *dsn.DSN) (*DB, error) {
 		return nil, errors.Join(errors.ErrPing, err)
 	}
 
-	return Wrap(sqlDB, uri), nil
+	return Wrap(sqlDB, uri, options...), nil
 }
 
-// Wraps an existing [sql.DB] with the provider from uri.
-func Wrap(sqlDB *sql.DB, uri *dsn.DSN) *DB {
-	return &DB{
-		DB:  sqlDB,
-		dsn: uri.Clone(),
+// Wraps an existing [sql.DB] with the provider from uri and applies its options.
+func Wrap(sqlDB *sql.DB, uri *dsn.DSN, options ...OpenOption) *DB {
+	db := &DB{
+		DB:      sqlDB,
+		dsn:     uri.Clone(),
+		appName: DefaultAppName,
 	}
+	for _, option := range options {
+		if option != nil {
+			option(db)
+		}
+	}
+	return db
 }
 
 // Provider returns the DSN provider (for example dsn.Postgres or dsn.SQLite3).
@@ -82,6 +98,11 @@ func (db *DB) Provider() string {
 // DSN returns a copy of the connection DSN.
 func (db *DB) DSN() *dsn.DSN {
 	return db.dsn.Clone()
+}
+
+// Reports the application name used to filter migration history.
+func (db *DB) AppName() string {
+	return db.appName
 }
 
 // BeginTx starts a transaction with automatic placeholder binding for this DB's provider.

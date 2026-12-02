@@ -7,6 +7,8 @@
 // Implement [Model] on your structs and embed [BaseModel] for IDs and timestamps.
 // Use [ListFilter] ([Filter] or [Clause]) to sort and paginate list queries.
 //
+// Use [WithAppName] to keep migration histories separate when applications share a database.
+//
 // Subpackages (bind, conn, model, filter, store) are public for advanced use;
 // most applications import tidal only.
 //
@@ -60,16 +62,32 @@ import (
 // Connection
 
 type (
+	// A database connection that knows its provider and returns [Tx] transactions with
+	// automatic :name placeholder rewriting. Use [Open] to connect, or [Wrap] to wrap an
+	// existing SQL database.
 	DB = conn.DB
+
+	// A database transaction that accepts canonical :name SQL and named arguments.
 	Tx = conn.Tx
+
+	// Configures a [DB] created with [Open] or [Wrap].
+	OpenOption = conn.OpenOption
 )
 
+// Provides the fallback app name when no application name is supplied to [Open] or [Wrap].
+const DefaultAppName = conn.DefaultAppName
+
 var (
-	// Open opens a database connection for the provided DSN.
+	// Connects to the database described by uri and applies its options.
+	// The database is pinged before this returns, so it must be ready to accept connections.
 	Open = conn.Open
 
-	// Wrap wraps an existing database connection.
+	// Wraps an existing SQL database with the provider from uri and applies its options.
 	Wrap = conn.Wrap
+
+	// Assigns migration history to name so applications can share a database. If
+	// not included, the [DefaultAppName] is used.
+	WithAppName = conn.WithAppName
 )
 
 // Model
