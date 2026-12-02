@@ -4,7 +4,7 @@
 # CI Check Script #
 ###################
 
-# Description: Runs CI checks for the tidal repository. Requires a Postgres database to be running per the README.md.
+# Description: Runs CI checks for the tidal repository and starts the README Postgres container when needed.
 # Usage: [POSTGRES_DATABASE_URL=...] ./ci_check [-c]
 #
 # This script runs the following checks, setting a default DB URL when needed:
@@ -18,6 +18,83 @@ set -u -o pipefail
 cd "$(dirname "$0")" || exit 1
 
 export POSTGRES_DATABASE_URL="${POSTGRES_DATABASE_URL:-postgres://rotational:theeaglefliesatdawn@localhost:5432/postgres?sslmode=disable}"
+
+postgres_container=tidal-postgres
+postgres_container_id=""
+postgres_container_started=false
+postgres_container_created=false
+
+cleanup_postgres() {
+  if [[ "$postgres_container_started" != true ]]; then
+    return 0
+  fi
+
+  echo -e "\033[33mStopping Postgres container: $postgres_container\033[0m"
+  docker stop "$postgres_container_id" >/dev/null 2>&1 || true
+  if [[ "$postgres_container_created" == true ]]; then
+    echo -e "\033[33mRemoving temporary Postgres container: $postgres_container\033[0m"
+    docker rm "$postgres_container_id" >/dev/null 2>&1 || true
+  fi
+}
+trap cleanup_postgres EXIT
+
+ensure_postgres() {
+  if ! command -v docker >/dev/null 2>&1; then
+    echo "Docker is required to run the Postgres checks." >&2
+    return 1
+  fi
+  if ! docker info >/dev/null 2>&1; then
+    echo "The Docker daemon is not available." >&2
+    return 1
+  fi
+
+  if postgres_container_id="$(docker inspect --format '{{.Id}}' "$postgres_container" 2>/dev/null)"; then
+    local running
+    if ! running="$(docker inspect --format '{{.State.Running}}' "$postgres_container_id")"; then
+      echo "Could not inspect the $postgres_container container." >&2
+      return 1
+    fi
+
+    if [[ "$running" == true ]]; then
+      echo -e "\033[33mUsing running Postgres container: $postgres_container\033[0m"
+    else
+      echo -e "\033[33mStarting existing Postgres container: $postgres_container\033[0m"
+      if ! docker start "$postgres_container_id" >/dev/null; then
+        echo "Could not start the $postgres_container container." >&2
+        return 1
+      fi
+      postgres_container_started=true
+    fi
+  else
+    echo -e "\033[33mStarting temporary Postgres container: $postgres_container\033[0m"
+    if ! postgres_container_id="$(docker run -d \
+      --name "$postgres_container" \
+      -e POSTGRES_USER=rotational \
+      -e POSTGRES_PASSWORD=theeaglefliesatdawn \
+      -e POSTGRES_DB=postgres \
+      -p 5432:5432 \
+      postgres:18)"; then
+      echo "Could not start the $postgres_container container." >&2
+      return 1
+    fi
+    postgres_container_started=true
+    postgres_container_created=true
+  fi
+
+  local attempt=0
+  while ! docker exec "$postgres_container_id" pg_isready -U rotational -d postgres >/dev/null 2>&1; do
+    attempt=$((attempt + 1))
+    if [[ "$attempt" -ge 60 ]]; then
+      echo "Postgres container did not become ready in 60 seconds." >&2
+      return 1
+    fi
+    sleep 1
+  done
+}
+
+if ! ensure_postgres; then
+  exit 1
+fi
 
 if [[ "${1:-}" == "-c" ]]; then
   cached=true

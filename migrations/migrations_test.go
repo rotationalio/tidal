@@ -1,10 +1,13 @@
 package migrations_test
 
 import (
+	"context"
 	"fmt"
 	"testing"
+	"testing/fstest"
 
 	"github.com/stretchr/testify/require"
+	"go.rtnl.ai/tidal/conn"
 	. "go.rtnl.ai/tidal/migrations"
 )
 
@@ -355,6 +358,36 @@ func TestMigrations_Sort(t *testing.T) {
 
 	m3.Sort()
 	assertSorted(t, m3)
+}
+
+// Confirms Tidal's reserved history contains both bootstrap migrations.
+func assertTidalMigrationHistory(t *testing.T, db *conn.DB) {
+	t.Helper()
+	ctx := context.Background()
+
+	var legacyMigrationCount int
+	err := db.QueryRowContext(ctx, `
+SELECT COUNT(*) FROM migrations
+WHERE app_name = 'go.rtnl.ai/tidal/migrations' AND id = 1;`).Scan(&legacyMigrationCount)
+	require.NoError(t, err)
+	require.Equal(t, 1, legacyMigrationCount)
+
+	tidalDB := conn.Wrap(db.SQLDB(), db.DSN(), conn.WithAppName("go.rtnl.ai/tidal/migrations"))
+	last, err := LastApplied(ctx, tidalDB)
+	require.NoError(t, err)
+	require.Equal(t, 2, last.ID)
+	require.Equal(t, "App Name", last.Name)
+}
+
+// Builds a single minimal migration that can be applied by multiple app
+// histories.
+func appNameMigration(t *testing.T) Migrations {
+	t.Helper()
+	migrations, err := Load(fstest.MapFS{
+		"0001_initial_schema.sql": &fstest.MapFile{Data: []byte("SELECT 1;")},
+	})
+	require.NoError(t, err)
+	return migrations
 }
 
 func TestMigration_SQL(t *testing.T) {

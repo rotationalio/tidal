@@ -9,25 +9,18 @@ import (
 	"go.rtnl.ai/tidal/conn"
 )
 
-const pgMigrationTable = `
--- These migrations target an PostgreSQL database. The migrations table allows a
--- booting node to determine which version its schema is at so that it can quickly make
--- changes to its data store when the node starts or during runtime.
---
--- The migrations table stores the migrations applied to arrive at the current schema
--- of the database. The application checks this table for the version the db is at and
--- applies any later migrations as needed.
-CREATE TABLE IF NOT EXISTS migrations (
-    id      INTEGER PRIMARY KEY,
-    name    VARCHAR(255) NOT NULL,
-    version VARCHAR(32) NOT NULL,
-    applied TIMESTAMPTZ NOT NULL DEFAULT NOW()
+const (
+	pgHasAppNameSQL = `
+SELECT EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = current_schema()
+      AND table_name = 'migrations'
+      AND column_name = 'app_name'
 );
 `
 
-const (
-	pgLastAppliedSQL        = `SELECT id FROM migrations ORDER BY id DESC LIMIT 1;`
-	pgInsertMigrationSQL    = `INSERT INTO migrations (id, name, version) VALUES ($1, $2, $3);`
+	pgLastAppliedSQL        = `SELECT id FROM migrations WHERE app_name = $1 ORDER BY id DESC LIMIT 1;`
+	pgInsertMigrationSQL    = `INSERT INTO migrations (app_name, id, name, version) VALUES ($1, $2, $3, $4);`
 	acquireMigrationLockSQL = `SELECT pg_advisory_lock($1);`
 	releaseMigrationLockSQL = `SELECT pg_advisory_unlock($1);`
 
@@ -35,10 +28,9 @@ const (
 	AdvisoryLockID = int64(4006367007158143198)
 )
 
-// Applies any unapplied migrations to the PostgreSQL database and should be run when
-// the database is first connected to. This method checks that the migrations table
-// exists and if not, it creates the table. A PostgreSQL advisory lock is used to ensure
-// that only one instance of the application can apply migrations at a time.
+// Applies any pending migrations to PostgreSQL and should be run when the database is
+// first connected to. The history table is created or upgraded as needed, and an advisory
+// lock ensures only one instance applies migrations at a time.
 func (m Migrations) ApplyPostgres(ctx context.Context, db conn.Beginner, version string) (err error) {
 	// Acquire a single connection so that we can acquire the advisory lock.
 	var c *sql.Conn
@@ -59,48 +51,63 @@ func (m Migrations) ApplyPostgres(ctx context.Context, db conn.Beginner, version
 		}
 	}()
 
-	// Create the migrations table if it does not exist.
-	if _, err = c.ExecContext(ctx, pgMigrationTable); err != nil {
-		return fmt.Errorf("could not create migrations table: %w", err)
-	}
-
-	// Start a transaction to apply the migrations.
+	// Start a transaction to upgrade the history table and apply migrations.
 	var tx *sql.Tx
 	if tx, err = c.BeginTx(ctx, &sql.TxOptions{ReadOnly: false}); err != nil {
 		return fmt.Errorf("could not begin transaction: %w", err)
 	}
 	defer tx.Rollback()
 
-	// Get the last applied migration.
-	var lastApplied int
-	if lastApplied, err = pgLastApplied(tx); err != nil {
+	// Apply internal migrations, including upgrading legacy history tables.
+	internalMigrations, err := loadInternalMigrations(db.Provider())
+	if err != nil {
+		return err
+	}
+	if err = upgradeLegacyMigrationTable(ctx, tx, db.Provider(), internalMigrations, pgHasAppNameSQL, version); err != nil {
+		return err
+	}
+	if err = applyPostgresMigrations(ctx, tx, internalMigrations, tidalMigrationAppName, version); err != nil {
 		return err
 	}
 
-	// Apply any unapplied migrations.
-	for _, migration := range m {
-		if migration.ID > lastApplied {
-			var query string
-			if query, err = migration.SQL(); err != nil {
-				return err
-			}
-
-			if _, err = tx.Exec(query); err != nil {
-				return fmt.Errorf("could not apply migration %d: %w", migration.ID, err)
-			}
-
-			if _, err = tx.Exec(pgInsertMigrationSQL, migration.ID, migration.Name, version); err != nil {
-				return fmt.Errorf("could not insert migration record for %d: %w", migration.ID, err)
-			}
-		}
+	// Apply the app's migrations.
+	if err = applyPostgresMigrations(ctx, tx, m, migrationAppName(db), version); err != nil {
+		return err
 	}
 
 	// Commit the transaction.
 	return tx.Commit()
 }
 
-func pgLastApplied(tx *sql.Tx) (lastApplied int, err error) {
-	if row := tx.QueryRow(pgLastAppliedSQL); row != nil {
+// Applies pending migrations for one PostgreSQL app history.
+func applyPostgresMigrations(ctx context.Context, tx *sql.Tx, migrations Migrations, appName, version string) error {
+	lastApplied, err := pgLastApplied(tx, appName)
+	if err != nil {
+		return err
+	}
+
+	for _, migration := range migrations {
+		if migration.ID <= lastApplied {
+			continue
+		}
+
+		query, err := migration.SQL()
+		if err != nil {
+			return err
+		}
+		if _, err = tx.ExecContext(ctx, query); err != nil {
+			return fmt.Errorf("could not apply migration %d: %w", migration.ID, err)
+		}
+		if _, err = tx.ExecContext(ctx, pgInsertMigrationSQL, appName, migration.ID, migration.Name, version); err != nil {
+			return fmt.Errorf("could not insert migration record for %d: %w", migration.ID, err)
+		}
+	}
+	return nil
+}
+
+// Finds the latest recorded migration for appName, returning zero when none exist.
+func pgLastApplied(tx *sql.Tx, appName string) (lastApplied int, err error) {
+	if row := tx.QueryRow(pgLastAppliedSQL, appName); row != nil {
 		if err = row.Scan(&lastApplied); err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
 				return 0, nil
