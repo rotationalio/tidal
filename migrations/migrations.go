@@ -215,7 +215,7 @@ SELECT id, name, version, applied FROM migrations
 // Returns the configured application name, defaulting for [conn.Beginner]
 // implementations that do not have the .AppName() method.
 func migrationAppName(db conn.Beginner) string {
-	if configured, ok := db.(conn.BeginnerAppName); ok {
+	if configured, ok := db.(conn.NamedApp); ok {
 		return configured.AppName()
 	}
 	return conn.DefaultAppName

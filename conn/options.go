@@ -1,7 +1,7 @@
 package conn
 
 // Provides the fallback app name for migration history when no option is provided.
-const DefaultAppName = "default_app"
+const DefaultAppName = "app"
 
 // Configures a [DB] created with [Open] or [Wrap].
 type OpenOption func(*DB)

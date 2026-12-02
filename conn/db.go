@@ -21,13 +21,13 @@ type Beginner interface {
 }
 
 // Exposes the application name used to scope migration history.
-type BeginnerAppName interface {
+type NamedApp interface {
 	AppName() string
 }
 
 var (
-	_ Beginner        = (*DB)(nil)
-	_ BeginnerAppName = (*DB)(nil)
+	_ Beginner = (*DB)(nil)
+	_ NamedApp = (*DB)(nil)
 )
 
 // SQLDB returns the underlying [sql.DB] connection pool.
