@@ -6,7 +6,7 @@
 // [Migrations.ApplySQLite], or [Migrations.Apply] after connecting. Pass your app
 // version string so each applied migration is recorded with the release that ran it.
 //
-// Migration history defaults to the `default_app` name. Use [tidal.WithAppName] when
+// Migration history defaults to the `app` name. Use [tidal.WithAppName] when
 // multiple applications share a database and need separate histories.
 //
 // Example:

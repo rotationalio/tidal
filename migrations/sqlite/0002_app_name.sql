@@ -3,7 +3,7 @@
 ALTER TABLE migrations RENAME TO migrations_legacy;
 
 CREATE TABLE migrations (
-    app_name TEXT NOT NULL DEFAULT 'default_app',
+    app_name TEXT NOT NULL DEFAULT 'app',
     id       INTEGER NOT NULL,
     name     TEXT NOT NULL,
     version  TEXT NOT NULL,
@@ -12,6 +12,6 @@ CREATE TABLE migrations (
 );
 
 INSERT INTO migrations (app_name, id, name, version, applied)
-SELECT 'default_app', id, name, version, applied FROM migrations_legacy;
+SELECT 'app', id, name, version, applied FROM migrations_legacy;
 
 DROP TABLE migrations_legacy;

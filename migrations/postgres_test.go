@@ -106,7 +106,7 @@ func (s *PostgresTestSuite) TestUpgradeExistingAppNameMigrationTable() {
 	ctx := context.Background()
 	_, err := s.DB.Exec(`
 CREATE TABLE migrations (
-    app_name TEXT NOT NULL DEFAULT 'default_app',
+    app_name TEXT NOT NULL DEFAULT 'app',
     id INTEGER NOT NULL,
     name VARCHAR(255) NOT NULL,
     version VARCHAR(32) NOT NULL,
@@ -114,7 +114,7 @@ CREATE TABLE migrations (
     PRIMARY KEY (app_name, id)
 );`)
 	require.NoError(err)
-	_, err = s.DB.Exec(`INSERT INTO migrations (app_name, id, name, version) VALUES ('default_app', 1, 'Legacy', 'legacy-v1');`)
+	_, err = s.DB.Exec(`INSERT INTO migrations (app_name, id, name, version) VALUES ('app', 1, 'Legacy', 'legacy-v1');`)
 	require.NoError(err)
 
 	appDB := conn.Wrap(s.DB.SQLDB(), s.DB.DSN(), conn.WithAppName("billing"))
